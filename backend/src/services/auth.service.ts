@@ -20,8 +20,6 @@ import {
   ValidationError,
 } from "../errors/app.error.js"
 import type { UserCreateInput } from "../types/user.js"
-import emailSender from "../utils/email.sender.js"
-import EmailSender from "../utils/email.sender.js"
 import type { UserEntity } from "../domain/user.entity.js"
 import type { RefreshTokenEntity } from "../domain/refresh.token.entity.js"
 import type { IEmailConfirmationRepository } from "../interfaces/i.email.confirmation.repository.js"
@@ -29,18 +27,25 @@ import emailConfirmationRepository from "../repositories/email.confirmation.repo
 import { appConfig } from "../config/app.js"
 import prettifyTime from "../utils/prettify.time.js"
 import { randomInt } from "node:crypto"
+import backgroundTasksService, {
+  type BackgroundTaskService,
+} from "./background.tasks.service.js"
 
 class AuthService {
   constructor(
     private userRepository: IUserRepository,
     private refreshTokenRepository: IRefreshTokenRepository,
     private emailConfirmationRepository: IEmailConfirmationRepository,
-    private emailSender: typeof EmailSender,
+    private backgroundTasksService: BackgroundTaskService,
   ) {}
   async register(userData: UserRegisterDTO): Promise<AuthResponseDTO> {
     const exists = await this.userRepository.findByEmail(userData.email)
     if (exists) {
-      throw new AppError("User with this email already exists", 409, ErrorCode.ALREADY_EXISTS)
+      throw new AppError(
+        "User with this email already exists",
+        409,
+        ErrorCode.ALREADY_EXISTS,
+      )
     }
     const hashedPassword = await hashPassword(userData.password)
     const createInput: UserCreateInput = {
@@ -48,32 +53,35 @@ class AuthService {
       name: userData.name,
       passwordHash: hashedPassword,
     }
-    const { user, refreshToken, emailConfirmCode } = await this.userRepository.transaction<{
-      user: UserEntity
-      refreshToken: RefreshTokenEntity
-      emailConfirmCode: string
-    }>(async (tx) => {
-      const user = await this.userRepository.create(createInput, tx)
-      console.log(user)
-      const refreshToken = await this.refreshTokenRepository.create(
-        {
-          sub: user.id,
-          expiresAt: new Date(Date.now() + appConfig.tokens.refresh.expire * 1000),
-        },
-        tx,
-      )
-      const code = randomInt(100000, 999999).toString()
-      await this.emailConfirmationRepository.create(
-        {
-          code,
-          email: user.email,
-          expiresAt: new Date(Date.now() + appConfig.email.confirmExpire),
-        },
-        tx,
-      )
-      return { emailConfirmCode: code, user, refreshToken }
-    })
-    await this.emailSender.sendNotification("emailConfirm", {
+    const { user, refreshToken, emailConfirmCode } =
+      await this.userRepository.transaction<{
+        user: UserEntity
+        refreshToken: RefreshTokenEntity
+        emailConfirmCode: string
+      }>(async (tx) => {
+        const user = await this.userRepository.create(createInput, tx)
+        console.log(user)
+        const refreshToken = await this.refreshTokenRepository.create(
+          {
+            sub: user.id,
+            expiresAt: new Date(
+              Date.now() + appConfig.tokens.refresh.expire * 1000,
+            ),
+          },
+          tx,
+        )
+        const code = randomInt(100000, 999999).toString()
+        await this.emailConfirmationRepository.create(
+          {
+            code,
+            email: user.email,
+            expiresAt: new Date(Date.now() + appConfig.email.confirmExpire),
+          },
+          tx,
+        )
+        return { emailConfirmCode: code, user, refreshToken }
+      })
+    this.backgroundTasksService.addEmailJob("emailConfirm", {
       target: user.email,
       userName: user.name,
       expiresIn: prettifyTime(appConfig.email.confirmExpire),
@@ -93,7 +101,10 @@ class AuthService {
   async login(userData: UserLoginDTO): Promise<AuthResponseDTO> {
     const user = await this.userRepository.findByEmail(userData.email)
     if (!user) throw new UnauthorizedError("Invalid credentials")
-    const isPasswordCorrect = await comparePassword(userData.password, user.passwordHash)
+    const isPasswordCorrect = await comparePassword(
+      userData.password,
+      user.passwordHash,
+    )
     if (!isPasswordCorrect) throw new UnauthorizedError("Invalid credentials")
     const dbToken = await this.refreshTokenRepository.create({
       sub: user.id,
@@ -111,7 +122,8 @@ class AuthService {
     if (!decoded || !decoded.jti || !decoded.sub) throw new UnauthorizedError()
     const oldDbToken = await this.refreshTokenRepository.findByJti(decoded.jti)
     if (!oldDbToken) {
-      if (decoded.sub) await this.refreshTokenRepository.deleteAllBySub(decoded.sub)
+      if (decoded.sub)
+        await this.refreshTokenRepository.deleteAllBySub(decoded.sub)
       throw new UnauthorizedError()
     }
     const user = await this.userRepository.findById(oldDbToken.sub)
@@ -135,7 +147,9 @@ class AuthService {
     userData: { id: string; email: string },
     dto: UserConfirmEmailDTO,
   ): Promise<void> {
-    const exists = await this.emailConfirmationRepository.findByEmail(userData.email)
+    const exists = await this.emailConfirmationRepository.findByEmail(
+      userData.email,
+    )
     if (!exists) throw new NotFoundError("Confirmation")
 
     if (exists.expiresAt.getTime() <= new Date().getTime()) {
@@ -152,7 +166,11 @@ class AuthService {
     }
     await this.userRepository.transaction<void>(async (tx) => {
       await this.emailConfirmationRepository.deleteByEmail(exists.email, tx)
-      await this.userRepository.update(userData.id, { emailConfirmed: true }, tx)
+      await this.userRepository.update(
+        userData.id,
+        { emailConfirmed: true },
+        tx,
+      )
     })
     console.log(111)
   }
@@ -162,5 +180,5 @@ export default new AuthService(
   userRepository,
   refreshTokenRepository,
   emailConfirmationRepository,
-  emailSender,
+  backgroundTasksService,
 )

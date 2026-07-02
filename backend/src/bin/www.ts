@@ -21,9 +21,9 @@ class Server {
     isAsync = true,
   ): Promise<void> {
     try {
-      if (isAsync) fn()
-      else await fn()
-      Logger.info(`${name} is/are ready to work!`)
+      if (isAsync) await fn()
+      else fn()
+      Logger.info(`${name} is ready to work!`)
     } catch (error) {
       Logger.error(`Failed to start ${name}`, error)
       process.exit(1)
@@ -33,8 +33,8 @@ class Server {
     this.server = http.createServer(this.app)
     this.app.set("port", this.port)
     await this.bootstrapService("Redis", connectRedis)
-    await this.bootstrapService("Redis", verifyMailer)
-    await this.bootstrapService("Workers", startWorkers)
+    await this.bootstrapService("Mailer", verifyMailer)
+    await this.bootstrapService("Workers", startWorkers, false)
   }
   async start() {
     await this.setup()
