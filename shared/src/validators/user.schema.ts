@@ -1,6 +1,9 @@
 import * as z from "zod/v4"
 
-const nameValidator = z.string().trim().min(3)
+const nameValidator = z
+  .string()
+  .min(3)
+  .regex(/^[a-zA-Z]$/, { error: "Can only contain letters and numbers" })
 
 export const loginSchema = z.object({
   email: z.email(),
