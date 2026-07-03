@@ -27,9 +27,6 @@ const emailWorker = new Worker(
     console.log("Recieved work")
 
     await emailSender.sendNotification(job.name, job.data)
-
-    console.log("Job is done")
-    return
   },
   {
     connection: connection.duplicate(),
@@ -40,6 +37,9 @@ const emailWorker = new Worker(
 
 emailWorker.on("error", (err) => {
   Logger.error("Error occurred when processed job", err)
+})
+emailWorker.on("failed", (job, err) => {
+  Logger.error("Failed to process job " + job?.name, err)
 })
 emailWorker.on("completed", (job: Job) => {
   Logger.info(job.name + "completed")

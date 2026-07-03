@@ -81,7 +81,7 @@ class AuthService {
         )
         return { emailConfirmCode: code, user, refreshToken }
       })
-    this.backgroundTasksService.addEmailJob("emailConfirm", {
+    await this.backgroundTasksService.addEmailJob("emailConfirm", {
       target: user.email,
       userName: user.name,
       expiresIn: prettifyTime(appConfig.email.confirmExpire),

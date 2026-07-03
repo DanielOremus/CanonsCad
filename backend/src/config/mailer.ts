@@ -24,7 +24,7 @@ const transportConfig = {
 } as const
 
 const defaults = {
-  from: `${process.env.SMTP_USER_NAME} <${process.env.SMTP_USER}>`,
+  from: `${process.env.SMTP_USER_NAME ?? "Cannon's Cad"} <${process.env.SMTP_USER}>`,
 }
 export { transportConfig as mailerConfig }
 export { defaults as mailerDefaults }
