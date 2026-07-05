@@ -1,6 +1,7 @@
 import type { RedisArgument, RedisClientType } from "redis"
 import { redisClient } from "../lib/redis.js"
 import { appConfig } from "../config/app.js"
+import { randomUUID } from "node:crypto"
 
 type RedisValue = RedisArgument | number
 
@@ -34,26 +35,33 @@ class RedisServiceClass {
   // async setTtlOnSetFields(key: RedisArgument, fields: string[] | string, seconds: number) {
   //   return await this.client.hExpire(key, fields, seconds)
   // }
-  /** 
-  
-  * @param {number} expiresAt - The number of seconds since January 1, 1970 
-  
-  **/
-  // async createUserTokensSet(userId: string, jti: string, expiresAt: number) {
-  //   await this.client.(
-  //     this.getTokenKey(userId),
-  //     { jti: jti },
-  //     { expiration: { type: "EXAT", value: expiresAt } },
-  //   )
-  // }
-  /** 
-  
-  * @param {number} expiresAt - The number of seconds since January 1, 1970 
-  
-  **/
-  async addUserToken(userId: string, jti: string) {
-    await this.client.sAdd(this.getTokenKey(userId), jti)
-    await this.client.setEx(`token:${jti}`, appConfig.tokens.refresh.expire, "1")
+  async addToken(userId: string) {
+    const jti = randomUUID()
+    await Promise.all([
+      this.client.sAdd(this.getTokenKey(userId), jti),
+      this.client.setEx(`token:${jti}`, appConfig.tokens.refresh.expire, "1"),
+    ])
+    return jti
+  }
+  async hasToken(userId: string, searchJti: string) {
+    return !!(await this.client.sIsMember(this.getTokenKey(userId), searchJti))
+  }
+  async isTokenExpired(jti: string) {
+    const v = await this.client.get(`token:${jti}`)
+    return v === null
+  }
+  async deleteAllTokens(userId: string) {
+    const tokens = await this.client.sMembers(this.getTokenKey(userId))
+    await Promise.all([
+      ...tokens.map((t: string) => this.client.del(`token:${t}`)),
+      this.client.del(this.getTokenKey(userId)),
+    ])
+  }
+  async deleteToken(userId: string, jti: string) {
+    await Promise.all([
+      this.client.del(`token:${jti}`),
+      this.client.sRem(this.getTokenKey(userId), jti),
+    ])
   }
   async setWithTtl(key: RedisArgument, value: RedisArgument, seconds: number) {
     return await this.client.setEx(key, seconds, value)

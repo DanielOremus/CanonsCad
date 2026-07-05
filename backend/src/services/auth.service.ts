@@ -1,6 +1,4 @@
-import type { IRefreshTokenRepository } from "../interfaces/i.refresh.token.repository.js"
 import type { IUserRepository } from "../interfaces/i.user.repository.js"
-import refreshTokenRepository from "../repositories/refresh.token.repository.js"
 import userRepository from "../repositories/user.repository.js"
 import {
   type UserRegisterDTO,
@@ -29,7 +27,6 @@ import { randomInt } from "node:crypto"
 import backgroundWorker from "../infrastructure/background.worker.js"
 import redisService, { type RedisService } from "../infrastructure/redis.service.js"
 import type { IBackgroundWorker } from "../interfaces/i.background.worker.js"
-import { randomUUID } from "node:crypto"
 
 class AuthService {
   constructor(
@@ -56,11 +53,10 @@ class AuthService {
     }>(async (tx) => {
       const user = await this.userRepository.create(createInput, tx)
       console.log(user)
-      const refreshJti = randomUUID()
       const code = randomInt(100000, 999999).toString()
 
-      await Promise.all([
-        this.redisService.addUserToken(`user:${user.id}:tokens`, refreshJti),
+      const [refreshJti] = await Promise.all([
+        this.redisService.addToken(`user:${user.id}:tokens`),
         this.emailConfirmationRepository.create(
           {
             code,
@@ -99,8 +95,7 @@ class AuthService {
     if (!user) throw new UnauthorizedError("Invalid credentials")
     const isPasswordCorrect = await comparePassword(userData.password, user.passwordHash)
     if (!isPasswordCorrect) throw new UnauthorizedError("Invalid credentials")
-    const refreshJti = randomUUID()
-    await this.redisService.addUserToken(user.id, refreshJti)
+    const refreshJti = await this.redisService.addToken(user.id)
     // const dbToken = await this.refreshTokenRepository.create({
     //   sub: user.id,
     //   expiresAt: new Date(Date.now() + appConfig.tokens.refresh.expire * 1000),
@@ -116,23 +111,28 @@ class AuthService {
   async refresh(rawToken: string): Promise<AuthResponseDTO> {
     const decoded = JWTHelper.tryVerify(rawToken, "refresh")
     if (!decoded || !decoded.jti || !decoded.sub) throw new UnauthorizedError()
-    const oldDbToken = await this.refreshTokenRepository.findByJti(decoded.jti)
-    if (!oldDbToken) {
-      if (decoded.sub) await this.refreshTokenRepository.deleteAllBySub(decoded.sub)
+    const tokenExists = await this.redisService.hasToken(decoded.sub, decoded.jti)
+    if (!tokenExists) {
+      if (decoded.sub) await this.redisService.deleteAllTokens(decoded.sub)
       throw new UnauthorizedError()
     }
-    const user = await this.userRepository.findById(oldDbToken.sub)
+    //TODO: fix race condition possibility
+    const isExpired = await this.redisService.isTokenExpired(decoded.jti)
+    if (isExpired) {
+      await this.redisService.deleteToken(decoded.sub, decoded.jti)
+      throw new UnauthorizedError()
+    }
+    const user = await this.userRepository.findById(decoded.sub)
     if (!user) {
+      //Clean garbage tokens
+      await this.redisService.deleteAllTokens(decoded.sub)
       throw new UnauthorizedError()
     }
-    await this.refreshTokenRepository.delete(oldDbToken.jti)
-    const newDbToken = await this.refreshTokenRepository.create({
-      sub: oldDbToken.sub,
-      expiresAt: new Date(Date.now() + appConfig.tokens.refresh.expire * 1000),
-    })
+    await this.redisService.deleteToken(user.id, decoded.jti)
+    const refreshJti = await this.redisService.addToken(user.id)
 
     const { access, refresh } = JWTHelper.generateTokens({
-      jti: newDbToken.jti,
+      jti: refreshJti,
       sub: user.id,
     })
 
