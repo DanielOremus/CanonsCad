@@ -29,7 +29,7 @@ import prettifyTime from "../utils/prettify.time.js"
 import { randomInt } from "node:crypto"
 import backgroundTasksService, {
   type BackgroundTaskService,
-} from "./background.tasks.service.js"
+} from "../infrastructure/background.worker.js"
 
 class AuthService {
   constructor(

@@ -1,15 +1,33 @@
 import { Router } from "express"
-import { catchAsync } from "../middlewares/errorHandler.js"
+import { catchAsync } from "../middlewares/error.handler.js"
 import { validateBody } from "../middlewares/validator.js"
-import { confirmEmailSchema, loginSchema, registerSchema, UserRole } from "@project/shared"
+import {
+  confirmEmailSchema,
+  loginSchema,
+  registerSchema,
+  UserRole,
+} from "@project/shared"
 import authController from "../controllers/authController.js"
 import { authGuard } from "../middlewares/auth.guard.js"
+import { limitRate } from "../middlewares/rate.limiter.js"
+import { LimiterCategory } from "../../enums/limiter.category.js"
 const router = Router()
 
-router.post("/register", validateBody(registerSchema), catchAsync(authController.register))
-router.post("/login", validateBody(loginSchema), catchAsync(authController.login))
+router.post(
+  "/register",
+  limitRate(LimiterCategory.REGISTER, 2, 60),
+  validateBody(registerSchema),
+  catchAsync(authController.register),
+)
+router.post(
+  "/login",
+  limitRate(LimiterCategory.LOGIN, 5, 60),
+  validateBody(loginSchema),
+  catchAsync(authController.login),
+)
 router.post(
   "/confirm-email",
+  limitRate(LimiterCategory.EMAIL_CONFIRM, 5, 60),
   authGuard("priority", UserRole.REGISTERED, {
     mustBeApproved: false,
     emailMustBeConfirmed: false,
