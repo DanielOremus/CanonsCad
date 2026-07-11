@@ -1,19 +1,37 @@
-export const UserRole = {
-  POLICE: "POLICE",
-  DISPATCH: "DISPATCH",
-  CIVILIAN: "CIVILIAN",
-  EMS: "EMS",
-  ADMIN: "ADMIN",
-  REGISTERED: "REGISTERED",
-} as const
+export const UserRole = [
+  "police",
+  "dispatch",
+  "civilian",
+  "admin",
+  "registered",
+] as const
+export type UserRole = (typeof UserRole)[number]
 
-export const UserRolePriority: Record<UserRole, number> = {
-  REGISTERED: 0,
-  CIVILIAN: 1,
-  POLICE: 2,
-  EMS: 2,
-  DISPATCH: 3,
-  ADMIN: 4,
-}
+export const PermissionResource = ["user", "vehicle", "character"] as const
+export type PermissionResource = (typeof PermissionResource)[number]
 
-export type UserRole = (typeof UserRole)[keyof typeof UserRole]
+export const PermissionAction = [
+  "create",
+  "read",
+  "read-own",
+  "update",
+  "update-own",
+  "delete",
+  "delete-own",
+] as const
+export type PermissionAction = (typeof PermissionAction)[number]
+
+export type Permission = `${PermissionResource}:${PermissionAction}`
+
+export const RolePermissions = {
+  admin: [],
+  civilian: [
+    "character:create",
+    "character:read-own",
+    "character:update-own",
+    "character:delete-own",
+  ],
+  dispatch: [],
+  police: [],
+  registered: [],
+} as const satisfies Record<UserRole, Permission[]>

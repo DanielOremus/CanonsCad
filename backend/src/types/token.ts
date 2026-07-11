@@ -1,6 +1,7 @@
-import type { RefreshTokenEntity } from "../domain/refresh.token.entity.js"
+import { UserRole } from "@project/shared"
 
-export type AccessPayload = { sub: string }
-export type RefreshPayload = Pick<RefreshTokenEntity, "sub" | "jti">
-
-export type RefreshCreateInput = Pick<RefreshTokenEntity, "sub" | "expiresAt">
+export type TokenType = keyof TokenPayloads
+export type TokenPayloads = {
+  access: { role: UserRole; sub: string; familyId: string }
+  refresh: { jti: string; sub: string; familyId: string }
+}

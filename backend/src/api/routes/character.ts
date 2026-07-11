@@ -11,6 +11,8 @@ import { authGuard } from "../middlewares/auth.guard.js"
 
 const router = Router()
 
+router.get("/")
+
 router.get(
   "/my",
   authGuard("priority", UserRole.CIVILIAN),

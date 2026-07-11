@@ -4,11 +4,20 @@ import { appConfig } from "../config/app.js"
 import { randomUUID } from "node:crypto"
 
 type RedisValue = RedisArgument | number
+type TokenType = "access" | "refresh"
+
+//AT - access token
+//RT - refresh token
 
 class RedisServiceClass {
-  private tokenKeyTemplate: string = "user:{0}:tokens"
-  private getTokenKey(userId: string) {
-    return this.tokenKeyTemplate.replace("{0}", userId)
+  public userTokensKey(type: TokenType, userId: string) {
+    return `user:${userId}:${type}-tokens`
+  }
+  public refreshTokenKey(jti: string) {
+    return `$refresh-token:${jti}`
+  }
+  public refreshFamilyKey(familyId: string) {
+    return `refresh-family:${familyId}`
   }
   constructor(private client: RedisClientType) {}
   async get(key: RedisArgument) {
@@ -19,6 +28,9 @@ class RedisServiceClass {
   }
   async increment(key: RedisArgument, delta: number = 1) {
     return await this.client.incrBy(key, delta)
+  }
+  async decrement(key: RedisArgument, delta: number = -1) {
+    return await this.client.decrBy(key, delta)
   }
   async delete(key: RedisArgument | RedisArgument[]) {
     return await this.client.del(key)
@@ -35,32 +47,67 @@ class RedisServiceClass {
   // async setTtlOnSetFields(key: RedisArgument, fields: string[] | string, seconds: number) {
   //   return await this.client.hExpire(key, fields, seconds)
   // }
-  async addToken(userId: string) {
+  async storeRT(userId: string, familyId?: string) {
+    if (!familyId) {
+      // const exists = await this.client.get(this.refreshFamilyKey(familyId))
+      // if (!exists) familyId = randomUUID()
+      familyId = randomUUID()
+    }
     const jti = randomUUID()
     await Promise.all([
-      this.client.sAdd(this.getTokenKey(userId), jti),
-      this.client.setEx(`token:${jti}`, appConfig.tokens.refresh.expire, "1"),
+      this.client.setEx(
+        this.refreshTokenKey(jti),
+        appConfig.tokens.refresh.expire,
+        JSON.stringify({ userId, jti, familyId }),
+      ),
+      this.client.setEx(
+        this.refreshFamilyKey(familyId),
+        appConfig.tokens.refresh.expire,
+        jti,
+      ),
     ])
-    return jti
+    return { jti, familyId }
   }
-  async hasToken(userId: string, searchJti: string) {
-    return !!(await this.client.sIsMember(this.getTokenKey(userId), searchJti))
+  async getRT(jti: string) {
+    const value = await this.client.get(this.refreshTokenKey(jti))
+    if (!value) return null
+    return JSON.parse(value)
   }
-  async isTokenExpired(jti: string) {
-    const v = await this.client.get(`token:${jti}`)
+  async hasRT(userId: string, searchJti: string) {
+    return !!(await this.client.sIsMember(
+      this.getUserTokensKey(userId),
+      searchJti,
+    ))
+  }
+  async isRTExpired(jti: string) {
+    const v = await this.client.get(this.getRTKey(jti))
     return v === null
   }
-  async deleteAllTokens(userId: string) {
-    const tokens = await this.client.sMembers(this.getTokenKey(userId))
+  async revokeAllRTs(userId: string) {
+    const tokensKey = this.userTokensKey("refresh", userId)
+    const tokens = await this.client.sMembers(tokensKey)
     await Promise.all([
-      ...tokens.map((t: string) => this.client.del(`token:${t}`)),
-      this.client.del(this.getTokenKey(userId)),
+      ...tokens.map((jti: string) =>
+        this.client.del(this.tokenKey("refresh", jti)),
+      ),
+      this.client.del(this.getUserTokensKey(userId)),
     ])
   }
-  async deleteToken(userId: string, jti: string) {
+  async revokeAllTokens(userId: string) {
+    const accessesKey = this.userTokensKey("access", userId)
+    const refreshesKey = this.userTokensKey("refresh", userId)
+
+    const [aTokens, rTokens] = await Promise.all([
+      this.client.sMembers(accessesKey),
+      this.client.sMembers(refreshesKey),
+    ])
+
+    await Promise.all([aTokens.map((jti: string) => this.client.del(this))])
+  }
+  async deleteRefreshToken(userId: string, jti: string) {
     await Promise.all([
       this.client.del(`token:${jti}`),
-      this.client.sRem(this.getTokenKey(userId), jti),
+      this.client.sRem(this.getUserTokensKey(userId), jti),
     ])
   }
   async setWithTtl(key: RedisArgument, value: RedisArgument, seconds: number) {

@@ -1,6 +1,12 @@
 export type { UserMeDTO, UserPublicDTO } from "./dtos/user.dto.js"
 export { ErrorCode } from "./enums/error.code.js"
-export { UserRole, UserRolePriority } from "./enums/user.role.js"
+export {
+  UserRole,
+  RolePermissions,
+  type Permission,
+  type PermissionAction,
+  type PermissionResource,
+} from "./enums/user.role.js"
 export { UserStatus } from "./enums/user.status.js"
 export { CharacterFlag, Gender } from "./enums/character.js"
 export type { LicenseCategory } from "./enums/driver.license.js"
@@ -28,3 +34,4 @@ export {
   type PaginationDTO,
   type PaginationRequest,
 } from "./validators/pagination.schema.js"
+export { can } from "./utils/auth.helpers.js"

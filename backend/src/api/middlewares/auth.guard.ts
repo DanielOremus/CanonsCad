@@ -2,55 +2,38 @@ import type { Request, Response, NextFunction } from "express"
 import JWTHelper from "../../utils/jwt.helper.js"
 import { ForbiddenError, UnauthorizedError } from "../../errors/app.error.js"
 import { type IUserRepository } from "../../interfaces/i.user.repository.js"
-import { UserRole, UserRolePriority, UserStatus } from "@project/shared"
+import {
+  can,
+  UserRole,
+  UserStatus,
+  type PermissionAction,
+  type PermissionResource,
+} from "@project/shared"
 import userRepository from "../../repositories/user.repository.js"
 import type { UserEntity } from "../../domain/user.entity.js"
 
-const createAuthGuard =
+export const authenticate = (
   (userRepository: IUserRepository) =>
-  (
-    roleCheckType: "strict" | "priority" = "priority",
-    role: UserRole = UserRole.REGISTERED,
-    account: { mustBeApproved: boolean; emailMustBeConfirmed: boolean } = {
-      mustBeApproved: true,
-      emailMustBeConfirmed: true,
-    },
-  ) =>
+  (resource: PermissionResource, action: PermissionAction) =>
   async (req: Request, res: Response, next: NextFunction) => {
     const bearer = req.headers.authorization
     const decoded = JWTHelper.tryGetFromBearer(bearer)
-    if (!decoded || !decoded.sub) return next(new UnauthorizedError())
+    if (!decoded || !decoded.sub || !decoded.jti) return next(new UnauthorizedError())
 
-    const dbUser = await userRepository.findById(decoded.sub)
-    if (!dbUser) return next(new UnauthorizedError())
-    if (!isAccountSatisfactory(account, dbUser)) return next(new ForbiddenError())
+    const blacklisted = 
 
-    switch (roleCheckType) {
-      case "priority":
-        if (UserRolePriority[dbUser.role] >= UserRolePriority[role]) {
-          res.locals.user = {
-            id: dbUser.id,
-            name: dbUser.name,
-            email: dbUser.email,
-            role: dbUser.role,
-          }
-          return next()
-        }
-        break
-      case "strict":
-        if (dbUser.role === role) {
-          res.locals.user = {
-            name: dbUser.name,
-            id: dbUser.id,
-            role: dbUser.role,
-            status: dbUser.status,
-          }
-          return next()
-        }
-        break
+    const user = await userRepository.findById(decoded.sub)
+    if (!user) return next(new UnauthorizedError())
+    if (!can(user.role, resource, action)) return next(new ForbiddenError())
+
+    res.locals.user = {
+      id: user.id,
+      role: user.role,
+      email: user.email,
     }
-    return next(new ForbiddenError())
+    next()
   }
+)(userRepository)
 
 function isAccountSatisfactory(
   reqAccount: { mustBeApproved: boolean; emailMustBeConfirmed: boolean },
@@ -66,5 +49,6 @@ function isAccountSatisfactory(
 function isAccountApproved(user: UserEntity) {
   return user.status === UserStatus.APPROVED
 }
-
-export const authGuard = createAuthGuard(userRepository)
+function isAccountActive(user: UserEntity) {
+  return user.emailConfirmed && user.status
+}
