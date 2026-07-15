@@ -34,4 +34,4 @@ export {
   type PaginationDTO,
   type PaginationRequest,
 } from "./validators/pagination.schema.js"
-export { can } from "./utils/auth.helpers.js"
+export { hasPermission } from "./utils/auth.helpers.js"

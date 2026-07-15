@@ -6,7 +6,7 @@ import {
   type UserRole,
 } from "../enums/user.role.js"
 
-export function can(
+export function hasPermission(
   role: UserRole,
   resource: PermissionResource,
   action: PermissionAction,

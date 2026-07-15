@@ -1,10 +1,4 @@
-export const UserRole = [
-  "police",
-  "dispatch",
-  "civilian",
-  "admin",
-  "registered",
-] as const
+export const UserRole = ["police", "dispatch", "civilian", "admin", "registered"] as const
 export type UserRole = (typeof UserRole)[number]
 
 export const PermissionResource = ["user", "vehicle", "character"] as const

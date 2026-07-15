@@ -6,10 +6,11 @@ import type {
   UserUpdateEmailDTO,
   UserUpdateSelfDTO,
 } from "@project/shared/src/validators/user.schema.js"
+import type { UserInLocals } from "../../types/user.js"
 
 class UserController {
   constructor(private userService: typeof UserService) {}
-  getMe = async (req: Request, res: Response) => {
+  getMe = async (req: Request, res: Response<{}, { user: UserInLocals }>) => {
     const user = await this.userService.getById(res.locals.user.id, "me")
     res.json(user)
   }
@@ -18,11 +19,17 @@ class UserController {
     const user = await this.userService.getById(id, "public")
     res.json(user)
   }
-  updateMe = async (req: Request<{}, {}, UserUpdateSelfDTO>, res: Response) => {
+  updateMe = async (
+    req: Request<{}, {}, UserUpdateSelfDTO>,
+    res: Response<{}, { user: UserInLocals }>,
+  ) => {
     await this.userService.updateSelf(res.locals.user.id, req.body)
     res.status(204)
   }
-  updateMyEmail = async (req: Request<{}, {}, UserUpdateEmailDTO>, res: Response) => {
+  updateMyEmail = async (
+    req: Request<{}, {}, UserUpdateEmailDTO>,
+    res: Response<{}, { user: UserInLocals }>,
+  ) => {
     await this.userService.updateEmail(res.locals.user.id, req.body)
     res.status(204)
   }

@@ -3,6 +3,8 @@ import type { NextFunction, Request, Response } from "express"
 import type AuthService from "../../services/auth.service.js"
 import { appConfig } from "../../config/app.js"
 import type { UserRegisterDTO, UserLoginDTO, UserConfirmEmailDTO } from "@project/shared"
+import type { UserInLocals } from "../../types/user.js"
+import type { AccessInLocals } from "../../types/token.js"
 
 class AuthController {
   constructor(private authService: typeof AuthService) {}
@@ -27,6 +29,16 @@ class AuthController {
     this.setRefreshTokenCookie(res, refresh)
     res.status(200).json({ user, access })
   }
+  logout = async (
+    req: Request,
+    res: Response<{}, { user: UserInLocals; access: AccessInLocals }>,
+  ) => {
+    const { id: userId } = res.locals.user
+    const { familyId } = res.locals.access
+    await this.authService.logout(userId, familyId)
+
+    res.status(204).send()
+  }
   refresh = async (req: Request, res: Response, next: NextFunction) => {
     try {
       const refreshToken = req.cookies.refresh
@@ -39,7 +51,10 @@ class AuthController {
       next(error)
     }
   }
-  confirmEmail = async (req: Request<{}, {}, UserConfirmEmailDTO>, res: Response) => {
+  confirmEmail = async (
+    req: Request<{}, {}, UserConfirmEmailDTO>,
+    res: Response<{}, { user: UserInLocals }>,
+  ) => {
     await this.authService.confirmEmail(
       {
         id: res.locals.user.id,

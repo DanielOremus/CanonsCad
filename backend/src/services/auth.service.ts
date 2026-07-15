@@ -5,6 +5,7 @@ import {
   type UserLoginDTO,
   type UserConfirmEmailDTO,
   ErrorCode,
+  UserRole,
 } from "@project/shared"
 import type { AuthResponseDTO } from "../types/service.response.dto.js"
 import UserMapper from "../mappers/user.mapper.js"
@@ -17,17 +18,15 @@ import {
   UnauthorizedError,
   ValidationError,
 } from "../errors/app.error.js"
-import type { UserCreateInput } from "../types/user.js"
+import type { UserCreateInput, UserInLocals } from "../types/user.js"
 import type { UserEntity } from "../domain/user.entity.js"
 import type { IEmailConfirmationRepository } from "../interfaces/i.email.confirmation.repository.js"
 import emailConfirmationRepository from "../repositories/email.confirmation.repository.js"
 import { appConfig } from "../config/app.js"
 import prettifyTime from "../utils/prettify.time.js"
-import { randomInt, randomUUID } from "node:crypto"
+import { randomInt } from "node:crypto"
 import backgroundWorker from "../infrastructure/background.worker.js"
-import redisService, {
-  type RedisService,
-} from "../infrastructure/redis.service.js"
+import redisService, { type RedisService } from "../infrastructure/redis.service.js"
 import type { IBackgroundWorker } from "../interfaces/i.background.worker.js"
 
 class AuthService {
@@ -40,11 +39,7 @@ class AuthService {
   async register(userData: UserRegisterDTO): Promise<AuthResponseDTO> {
     const exists = await this.userRepository.findByEmail(userData.email)
     if (exists) {
-      throw new AppError(
-        "User with this email already exists",
-        409,
-        ErrorCode.ALREADY_EXISTS,
-      )
+      throw new AppError("User with this email already exists", 409, ErrorCode.ALREADY_EXISTS)
     }
     const hashedPassword = await hashPassword(userData.password)
     const createInput: UserCreateInput = {
@@ -52,18 +47,14 @@ class AuthService {
       name: userData.name,
       passwordHash: hashedPassword,
     }
-    const { user, refreshJti, emailConfirmCode } =
-      await this.userRepository.transaction<{
-        user: UserEntity
-        refreshJti: string
-        emailConfirmCode: string
-      }>(async (tx) => {
+    const { user, refreshJti, tokenFamilyId, emailConfirmCode } =
+      await this.userRepository.transaction(async (tx) => {
         const user = await this.userRepository.create(createInput, tx)
         console.log(user)
         const code = randomInt(100000, 999999).toString()
 
-        const [refreshJti] = await Promise.all([
-          this.redisService.addToken(`user:${user.id}:tokens`),
+        const [{ jti, familyId }] = await Promise.all([
+          this.redisService.storeRT(user.id),
           this.emailConfirmationRepository.create(
             {
               code,
@@ -76,7 +67,8 @@ class AuthService {
         return {
           emailConfirmCode: code,
           user,
-          refreshJti,
+          refreshJti: jti,
+          tokenFamilyId: familyId,
         }
       })
     await this.backgroundWorker.addEmailJob("emailConfirm", {
@@ -85,11 +77,10 @@ class AuthService {
       expiresIn: prettifyTime(appConfig.email.confirmExpire),
       code: emailConfirmCode,
     })
-    //TODO: check if expiration time needs to be added to refresh token, despite of being in redis
     const { access, refresh } = JWTHelper.generateTokens({
       role: user.role,
-      familyId: randomUUID(),
-      sub: user.id,
+      familyId: tokenFamilyId,
+      userId: user.id,
       jti: refreshJti,
     })
 
@@ -102,13 +93,9 @@ class AuthService {
   async login(userData: UserLoginDTO): Promise<AuthResponseDTO> {
     const user = await this.userRepository.findByEmail(userData.email)
     if (!user) throw new UnauthorizedError("Invalid credentials")
-    const isPasswordCorrect = await comparePassword(
-      userData.password,
-      user.passwordHash,
-    )
+    const isPasswordCorrect = await comparePassword(userData.password, user.passwordHash)
     if (!isPasswordCorrect) throw new UnauthorizedError("Invalid credentials")
-    const refreshJti = await this.redisService.addToken(user.id)
-    const familyId = randomUUID()
+    const { familyId, jti } = await this.redisService.storeRT(user.id)
     // const dbToken = await this.refreshTokenRepository.create({
     //   sub: user.id,
     //   expiresAt: new Date(Date.now() + appConfig.tokens.refresh.expire * 1000),
@@ -116,54 +103,51 @@ class AuthService {
     const { access, refresh } = JWTHelper.generateTokens({
       role: user.role,
       familyId: familyId,
-      sub: user.id,
-      jti: refreshJti,
+      jti,
+      userId: user.id,
     })
 
     return { user: UserMapper.toPublicDto(user), access, refresh }
   }
-  async logout(userId: string) {}
+  async logout(userId: string, familyId: string) {
+    await this.redisService.revokeFamily(userId, familyId)
+  }
+  //!!Не чіпати, тут все ок
   async refresh(rawToken: string): Promise<AuthResponseDTO> {
-    const decoded = JWTHelper.tryVerify("refresh", rawToken)
-    if (!decoded) throw new UnauthorizedError()
+    const decodedRT = JWTHelper.tryVerify("refresh", rawToken)
+    if (!decodedRT) throw new UnauthorizedError()
+
     //Refresh reuse detection
-    const tokenExists = await this.redisService.hasToken(
-      decoded.sub,
-      decoded.jti,
-    )
-    if (!tokenExists) {
-      if (decoded.sub) await this.redisService.deleteAllTokens(decoded.sub)
+    const redisRT = await this.redisService.getRT(decodedRT.jti)
+    if (!redisRT) throw new UnauthorizedError()
+    //Перевірка на сім'ю
+    const familyJti = await this.redisService.getRefreshFamily(redisRT.familyId)
+    if (!familyJti || familyJti !== decodedRT.jti) throw new UnauthorizedError()
+
+    //F*ck that hacker and say hello to his/her mo...
+    if (redisRT.used) {
+      //Викуси падло
+      await this.redisService.revokeUserFamilies(redisRT.userId)
       throw new UnauthorizedError()
     }
-    //TODO: fix race condition possibility
-    const isExpired = await this.redisService.isTokenExpired(decoded.jti)
-    if (isExpired) {
-      await this.redisService.deleteToken(decoded.sub, decoded.jti)
-      throw new UnauthorizedError()
-    }
-    const user = await this.userRepository.findById(decoded.sub)
-    if (!user) {
-      //Clean garbage tokens
-      await this.redisService.deleteAllTokens(decoded.sub)
-      throw new UnauthorizedError()
-    }
-    await this.redisService.deleteToken(user.id, decoded.jti)
-    const refreshJti = await this.redisService.addToken(user.id)
+
+    const user = await this.userRepository.findById(redisRT.userId)
+    if (!user) throw new NotFoundError("User")
+
+    await this.redisService.revokeRT(decodedRT.jti)
+    const { jti, familyId } = await this.redisService.storeRT(user.id, redisRT.familyId)
 
     const { access, refresh } = JWTHelper.generateTokens({
-      jti: refreshJti,
-      sub: user.id,
+      jti,
+      userId: redisRT.userId,
+      familyId,
+      role: user.role,
     })
 
     return { access, refresh, user: UserMapper.toPublicDto(user) }
   }
-  async confirmEmail(
-    userData: { id: string; email: string },
-    dto: UserConfirmEmailDTO,
-  ): Promise<void> {
-    const exists = await this.emailConfirmationRepository.findByEmail(
-      userData.email,
-    )
+  async confirmEmail(userData: UserInLocals, dto: UserConfirmEmailDTO): Promise<void> {
+    const exists = await this.emailConfirmationRepository.findByEmail(userData.email)
     if (!exists) throw new NotFoundError("Confirmation")
 
     if (exists.expiresAt.getTime() <= new Date().getTime()) {
@@ -178,15 +162,10 @@ class AuthService {
       await this.emailConfirmationRepository.incrementAttempt(exists.email)
       throw new ValidationError([], "Code does not match")
     }
-    await this.userRepository.transaction<void>(async (tx) => {
+    await this.userRepository.transaction(async (tx) => {
       await this.emailConfirmationRepository.deleteByEmail(exists.email, tx)
-      await this.userRepository.update(
-        userData.id,
-        { emailConfirmed: true },
-        tx,
-      )
+      await this.userRepository.update(userData.id, { emailConfirmed: true }, tx)
     })
-    console.log(111)
   }
 }
 
